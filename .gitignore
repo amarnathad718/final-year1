@@ -1,6 +1,8 @@
 node_modules/
 __pycache__/
 *.pyc
+.runtime/
+services/ml-service/.cache/
 .env
 .env.local
 *.log
