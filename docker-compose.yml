@@ -1,0 +1,57 @@
+services:
+  postgres:
+    image: postgres:16
+    container_name: sc_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: supplychain
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql
+
+  ml-service:
+    build:
+      context: ./services/ml-service
+    container_name: sc_ml_service
+    restart: unless-stopped
+    environment:
+      PORT: 8000
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/supplychain
+    ports:
+      - "8000:8000"
+    depends_on:
+      - postgres
+
+  api:
+    build:
+      context: ./apps/api
+    container_name: sc_api
+    restart: unless-stopped
+    environment:
+      PORT: 4000
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/supplychain
+      ML_SERVICE_URL: http://ml-service:8000
+    ports:
+      - "4000:4000"
+    depends_on:
+      - postgres
+      - ml-service
+
+  web:
+    build:
+      context: ./apps/web
+    container_name: sc_web
+    restart: unless-stopped
+    environment:
+      VITE_API_BASE_URL: http://localhost:4000
+    ports:
+      - "5173:5173"
+    depends_on:
+      - api
+
+volumes:
+  postgres_data:

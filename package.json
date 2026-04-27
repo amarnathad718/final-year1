@@ -1,0 +1,20 @@
+{
+  "name": "ai-supplychain-platform",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "install:all": "npm --prefix apps/api install && npm --prefix apps/web install",
+    "setup:ml": ".\\.venv\\Scripts\\python -m pip install -r services/ml-service/requirements.txt",
+    "data:load": ".\\.venv\\Scripts\\python services/ml-service/scripts/load_real_world_dataset.py",
+    "start:local": "\"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" -ExecutionPolicy Bypass -File .\\start-local.ps1",
+    "stop:local": "\"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" -ExecutionPolicy Bypass -File .\\stop-local.ps1",
+    "dev:api": "npm --prefix apps/api run dev",
+    "dev:web": "npm --prefix apps/web run dev",
+    "dev:ml": ".\\.venv\\Scripts\\python -m uvicorn app.main:app --reload --host 0.0.0.0 --port 8000 --app-dir services/ml-service",
+    "dev": "concurrently -n API,ML,WEB -c blue,green,magenta \"npm run dev:api\" \"npm run dev:ml\" \"npm run dev:web\"",
+    "build:web": "npm --prefix apps/web run build"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}

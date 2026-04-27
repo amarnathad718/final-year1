@@ -1,0 +1,68 @@
+[
+  {
+    "sku": "SKU-1001",
+    "productName": "Wireless Mouse",
+    "category": "Accessories",
+    "currentStock": 135,
+    "reorderPoint": 120,
+    "safetyStock": 40,
+    "leadTimeDays": 5,
+    "unitVolume": 0.02,
+    "unitWeight": 0.25
+  },
+  {
+    "sku": "SKU-1002",
+    "productName": "Mechanical Keyboard",
+    "category": "Accessories",
+    "currentStock": 74,
+    "reorderPoint": 90,
+    "safetyStock": 30,
+    "leadTimeDays": 7,
+    "unitVolume": 0.04,
+    "unitWeight": 0.9
+  },
+  {
+    "sku": "SKU-1003",
+    "productName": "USB-C Hub",
+    "category": "Peripherals",
+    "currentStock": 122,
+    "reorderPoint": 95,
+    "safetyStock": 28,
+    "leadTimeDays": 6,
+    "unitVolume": 0.015,
+    "unitWeight": 0.3
+  },
+  {
+    "sku": "SKU-1004",
+    "productName": "Laptop Stand",
+    "category": "Office",
+    "currentStock": 58,
+    "reorderPoint": 70,
+    "safetyStock": 24,
+    "leadTimeDays": 8,
+    "unitVolume": 0.06,
+    "unitWeight": 1.1
+  },
+  {
+    "sku": "SKU-1005",
+    "productName": "Mechanical Keyboard",
+    "category": "Peripherals",
+    "currentStock": 80,
+    "reorderPoint": 75,
+    "safetyStock": 100,
+    "leadTimeDays": 8,
+    "unitVolume": 0.01,
+    "unitWeight": 0.1
+  },
+  {
+    "sku": "SKU-1006",
+    "productName": "USB-C Hub",
+    "category": "Electronics",
+    "currentStock": 8,
+    "reorderPoint": 60,
+    "safetyStock": 50,
+    "leadTimeDays": 7,
+    "unitVolume": 70,
+    "unitWeight": 2
+  }
+]
