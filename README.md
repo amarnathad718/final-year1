@@ -79,6 +79,17 @@ Notes:
 - Services do not auto-start at laptop login.
 - Start them only when you open the project.
 
+One-time browser integration (optional):
+
+- To allow the dashboard to offer a button that launches the local start script when services are down, register a custom URL protocol once:
+
+```powershell
+cd "D:\final year1"
+.\register-protocol.ps1
+```
+
+After this, when the dashboard cannot connect it will show a "Start services" button which will invoke `aisupplychain://start` to run `start-local.ps1` on your machine.
+
 ## npm Scripts
 
 - npm run install:all: Install API and web dependencies

@@ -280,6 +280,15 @@ export default function App() {
     };
   }, []);
 
+  function handleStartServicesClick() {
+    // Trigger registered protocol handler which should run start-local.ps1
+    window.location.href = 'aisupplychain://start';
+    setTimeout(() => {
+      // attempt reload after a short delay to allow services to come up
+      window.location.reload();
+    }, 8000);
+  }
+
   useEffect(() => {
     localStorage.setItem('themeMode', isNightMode ? 'night' : 'light');
   }, [isNightMode]);
@@ -494,6 +503,22 @@ export default function App() {
 
   if (error) {
     return <div className="p-6 text-red-600">{error}</div>;
+  }
+
+  if (error) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 p-6">
+        <div className="max-w-xl w-full text-center">
+          <h2 className="text-2xl font-semibold mb-2">Services are not running</h2>
+          <p className="text-sm text-slate-600 mb-4">The dashboard cannot reach the local API. You can start the local project services now and retry.</p>
+          <div className="flex gap-3 justify-center">
+            <button onClick={handleStartServicesClick} className="px-4 py-2 bg-indigo-600 text-white rounded">Start services</button>
+            <button onClick={() => window.location.reload()} className="px-4 py-2 border rounded">Retry now</button>
+          </div>
+          <p className="mt-4 text-xs text-slate-500">If you haven't registered the local protocol yet, run <strong>register-protocol.ps1</strong> once in the project root.</p>
+        </div>
+      </div>
+    );
   }
 
   return (
