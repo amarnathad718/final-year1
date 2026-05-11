@@ -2,6 +2,8 @@
 
 AI-enabled inventory forecasting and warehouse space optimization platform with a React dashboard, Node.js API, FastAPI ML service, and PostgreSQL storage.
 
+**Now with automatic service recovery**: If the development server crashes or becomes unresponsive for more than 2 seconds, the watchdog automatically restarts the stack and reopens the dashboard in Chrome — all without manual intervention.
+
 ## Overview
 
 This project combines live catalog data, inventory analytics, warehouse layout logic, and a dataset loader so you can inspect supply chain behavior from a single local dashboard.
@@ -14,6 +16,7 @@ It includes:
 - Utilization and capacity prediction analytics
 - Supplier restock planning
 - Catalog CRUD backed by PostgreSQL
+- **Automatic service recovery** with continuous health monitoring and browser reopen
 
 ## Tech Stack
 
@@ -52,23 +55,34 @@ psql -U postgres -d supplychain -f infra/postgres/init.sql
 
 ## Daily Use
 
-The project now has a boot-time watchdog so the services stay healthy after login.
+The project now includes a background watchdog (`watchdog-local.ps1`) that continuously monitors the development server. **This watchdog automatically:**
 
-Start services manually:
+- Monitors `http://localhost:5173` (web), `http://localhost:4000/api/health` (API), and `http://localhost:8000/health` (ML).
+- Detects when the web server has been unresponsive for more than 2 consecutive seconds.
+- Automatically invokes `start-local.ps1` to restart the entire stack.
+- Waits up to 120 seconds for all services to become healthy.
+- Opens your browser to the dashboard as soon as it is ready.
+- Runs continuously in the background; no restart required after crashes.
+
+**At Windows login:** The watchdog automatically starts and monitors services (services auto-heal, but your browser does not auto-open).
+
+**Start services manually (if needed):**
 
 ```powershell
 cd "D:\final year1"
 .\start-local.ps1
 ```
 
-Open the dashboard safely:
+**Open the dashboard safely:**
 
 ```powershell
 cd "D:\final year1"
 .\open-dashboard.ps1
 ```
 
-Stop services:
+This waits for `localhost:5173` to respond, then opens Chrome. Ideal after a manual restart or if you need to check the status before opening.
+
+**Stop services:**
 
 ```powershell
 cd "D:\final year1"
@@ -77,9 +91,10 @@ cd "D:\final year1"
 
 Notes:
 
-- Browser auto-open is disabled by default.
-- Services auto-start at Windows login through the watchdog.
-- `open-dashboard.ps1` waits for `localhost:5173` before opening Chrome.
+- Watchdog logs are in `.runtime/logs/watchdog.log` — tail this to see auto-recovery in action.
+- If you see "This site can't be reached" (ERR_CONNECTION_REFUSED) in your browser, wait 2–5 seconds; the watchdog will detect it and recover automatically.
+- Browser auto-open is disabled at login (watchdog only manages services; browser remains manual for user control).
+- Services are automatically healed and stay running.
 
 ## One-Time Browser Helper
 
@@ -129,17 +144,46 @@ The loader script is in `services/ml-service/scripts/load_real_world_dataset.py`
 
 ## Troubleshooting
 
-If `localhost:5173` shows connection refused:
+### "This site can't be reached" or ERR_CONNECTION_REFUSED
 
-1. Run `start-local.ps1` or `open-dashboard.ps1` from the project root.
-2. Check `.runtime/logs` for errors.
-3. Confirm ports `5173`, `4000`, and `8000` are free.
+The watchdog will automatically detect and fix this:
 
-If database-related endpoints fail:
+1. Wait 2–5 seconds. The watchdog polls every second and triggers recovery after 2 seconds of continuous failure.
+2. Services will restart automatically; the browser will reopen once they are healthy.
+3. No manual action needed — the watchdog is working.
 
-1. Ensure PostgreSQL is running.
-2. Ensure the database name is `supplychain`.
-3. Re-apply `infra/postgres/init.sql`.
+To manually verify watchdog status:
+
+```powershell
+Get-Content "D:\final year1\.runtime\logs\watchdog.log" -Tail 50
+```
+
+Look for lines like:
+- `Web endpoint down for Xs. Triggering restart...` (watchdog detected a failure)
+- `Stack recovered: web is up.` (recovery succeeded and browser is reopening)
+
+### Services won't start
+
+If `start-local.ps1` fails:
+
+1. Check `.runtime/logs` for error output:
+   ```powershell
+   Get-ChildItem "D:\final year1\.runtime\logs" | ForEach-Object { Write-Host "=== $($_.Name) ===" ; Get-Content $_.FullName | Select-Object -Last 20 }
+   ```
+2. Confirm ports `5173`, `4000`, and `8000` are free:
+   ```powershell
+   Get-NetTCPConnection -LocalPort 5173,4000,8000 -State Listen -ErrorAction SilentlyContinue | Select-Object LocalPort,OwningProcess
+   ```
+3. Ensure Node.js, Python, and PostgreSQL are installed and accessible.
+
+### Database-related endpoint failures
+
+1. Ensure PostgreSQL is running and listening on `localhost:5432`.
+2. Ensure the database name is `supplychain` and the connection string is correct in your `.env`.
+3. Re-apply the schema:
+   ```powershell
+   psql -U postgres -d supplychain -f "D:\final year1\infra\postgres\init.sql"
+   ```
 
 ## Current Behavior
 
