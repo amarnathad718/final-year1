@@ -1,192 +1,167 @@
-# AI Supply Chain Platform
+# Supply Chain Intelligence Dashboard
 
-AI-enabled inventory forecasting and warehouse space optimization platform with a React dashboard, Node.js API, FastAPI ML service, and PostgreSQL storage.
+A full-stack supply-chain intelligence platform built for inventory planning, demand forecasting, warehouse optimization, supplier management, and purchase-order lifecycle tracking.
 
-**Now with automatic service recovery**: If the development server crashes or becomes unresponsive for more than 2 seconds, the watchdog automatically restarts the stack and reopens the dashboard in Chrome — all without manual intervention.
+This project combines a React dashboard, Express API, PostgreSQL database, and Python-based forecasting service into a single decision-support system for supply chain operations.
 
 ## Overview
 
-This project combines live catalog data, inventory analytics, warehouse layout logic, and a dataset loader so you can inspect supply chain behavior from a single local dashboard.
+The platform helps teams monitor:
 
-It includes:
+- inventory health and low-stock alerts
+- demand forecasting and confidence signals
+- warehouse capacity and slotting recommendations
+- supplier reliability and restock planning
+- purchase-order lifecycle from creation to completion
 
-- Demand forecasting based on current catalog and inventory data
-- Inventory optimization signals such as stock, reorder point, and safety stock
-- Warehouse layout and slotting recommendations
-- Utilization and capacity prediction analytics
-- Supplier restock planning
-- Catalog CRUD backed by PostgreSQL
-- **Automatic service recovery** with continuous health monitoring and browser reopen
+It is designed to provide a practical operational dashboard for teams managing replenishment, supplier coordination, and stock availability.
+
+## Key Features
+
+- Real-time inventory health dashboard
+- Demand forecast analysis with confidence scoring
+- Capacity prediction and warehouse utilization monitoring
+- Low-stock and anomaly alerts
+- Supplier management and supplier performance tracking
+- Purchase-order creation, approval, cancellation, and receiving workflow
+- Database-backed purchase-order status tracking
+- Catalog CRUD operations with PostgreSQL persistence
+- Automatic recovery utilities for local development services
+
+## Purchase Order Workflow
+
+The system supports the following purchase-order states:
+
+- Pending
+- Approved
+- In Progress
+- Partially Received
+- Completed
+- Cancelled
+- Delayed
+
+Users can add a purchase order manually from the dashboard, approve it, cancel it, or receive goods into inventory. The displayed state is refreshed from the backend so that the latest database values are shown in the UI.
 
 ## Tech Stack
 
 - Frontend: React + Vite + Recharts
-- API: Node.js + Express + pg
-- ML service: FastAPI + Uvicorn
+- Backend: Node.js + Express
 - Database: PostgreSQL
+- ML/Forecasting: Python + FastAPI + Uvicorn
+- Data handling: SQL, JSON catalog storage, analytics pipeline
 
 ## Project Structure
 
-- `apps/web` - dashboard frontend
-- `apps/api` - main API and analytics layer
-- `services/ml-service` - ML service and dataset loader
-- `infra/postgres` - schema and seed SQL
-- `start-local.ps1` - manual project starter
-- `stop-local.ps1` - stop all local services
-- `watchdog-local.ps1` - background service healer at login
-- `open-dashboard.ps1` - waits for localhost and then opens Chrome
+- apps/web - frontend dashboard
+- apps/api - backend API and business logic
+- services/ml-service - forecasting and ML-related service logic
+- infra/postgres - SQL schema and database setup
+- docs - project documentation
+- open-dashboard.ps1 / start-local.ps1 / stop-local.ps1 - local startup helpers
+- watchdog-local.ps1 - service monitoring and self-healing support
 
-## Prerequisites
+## Local Setup
 
-- Windows PowerShell
+### Prerequisites
+
 - Node.js and npm
-- Python with the project venv at `.venv`
-- PostgreSQL running on `localhost:5432`
+- Python
+- PostgreSQL running locally
+- Windows PowerShell
 
-## Quick Start
+### Install dependencies
 
 ```powershell
 cd "D:\final year1"
 npm install
-npm run install:all
-npm run setup:ml
-psql -U postgres -d supplychain -f infra/postgres/init.sql
+npm --prefix .\apps\api install
+npm --prefix .\apps\web install
 ```
 
-## Daily Use
+### Configure the ML service
 
-The project now includes a background watchdog (`watchdog-local.ps1`) that continuously monitors the development server. **This watchdog automatically:**
+```powershell
+cd "D:\final year1"
+python -m venv .venv
+. .\.venv\Scripts\Activate.ps1
+python -m pip install -r .\services\ml-service\requirements.txt
+```
 
-- Monitors `http://localhost:5173` (web), `http://localhost:4000/api/health` (API), and `http://localhost:8000/health` (ML).
-- Detects when the web server has been unresponsive for more than 2 consecutive seconds.
-- Automatically invokes `start-local.ps1` to restart the entire stack.
-- Waits up to 120 seconds for all services to become healthy.
-- Opens your browser to the dashboard as soon as it is ready.
-- Runs continuously in the background; no restart required after crashes.
+### Initialize the database
 
-**At Windows login:** The watchdog automatically starts and monitors services (services auto-heal, but your browser does not auto-open).
+```powershell
+psql -U postgres -d supplychain -f "D:\final year1\infra\postgres\init.sql"
+```
 
-**Start services manually (if needed):**
+### Start the project
 
 ```powershell
 cd "D:\final year1"
 .\start-local.ps1
 ```
 
-**Open the dashboard safely:**
+### Open the dashboard
 
 ```powershell
 cd "D:\final year1"
 .\open-dashboard.ps1
 ```
 
-This waits for `localhost:5173` to respond, then opens Chrome. Ideal after a manual restart or if you need to check the status before opening.
-
-**Stop services:**
+### Stop the project
 
 ```powershell
 cd "D:\final year1"
 .\stop-local.ps1
 ```
 
-Notes:
-
-- Watchdog logs are in `.runtime/logs/watchdog.log` — tail this to see auto-recovery in action.
-- If you see "This site can't be reached" (ERR_CONNECTION_REFUSED) in your browser, wait 2–5 seconds; the watchdog will detect it and recover automatically.
-- Browser auto-open is disabled at login (watchdog only manages services; browser remains manual for user control).
-- Services are automatically healed and stay running.
-
-## One-Time Browser Helper
-
-If you want a browser button inside the dashboard that can start services when they are down, register the custom protocol once:
-
-```powershell
-cd "D:\final year1"
-.\register-protocol.ps1
-```
-
-This enables `aisupplychain://start` to launch `start-local.ps1`.
-
-## npm Scripts
-
-- `npm run install:all` - install API and web dependencies
-- `npm run setup:ml` - install ML Python requirements into `.venv`
-- `npm run data:load` - load the real-world dataset into PostgreSQL
-- `npm run start:local` - start the stack via `start-local.ps1`
-- `npm run stop:local` - stop the stack via `stop-local.ps1`
-- `npm run dev` - run API, ML, and web together with `concurrently`
-- `npm run build:web` - build the frontend
-
-## Load Real-World Dataset
-
-```powershell
-cd "D:\final year1"
-npm run data:load
-```
-
-The loader script is in `services/ml-service/scripts/load_real_world_dataset.py`.
-
 ## Main API Endpoints
 
-- `GET /health`
-- `GET /api/forecast/latest`
-- `GET /api/inventory/health`
-- `GET /api/warehouse/layout`
-- `GET /api/warehouse/slotting/recommendations`
-- `GET /api/analytics/utilization`
-- `GET /api/analytics/sales-trends`
-- `GET /api/capacity/prediction`
-- `GET /api/suppliers/restock-plan`
-- `GET /api/catalog/items`
-- `POST /api/catalog/items`
-- `PUT /api/catalog/items/:sku`
-- `DELETE /api/catalog/items/:sku`
+- GET /health
+- GET /api/forecast/latest
+- GET /api/inventory/health
+- GET /api/warehouse/layout
+- GET /api/warehouse/slotting/recommendations
+- GET /api/analytics/utilization
+- GET /api/analytics/sales-trends
+- GET /api/capacity/prediction
+- GET /api/suppliers/restock-plan
+- GET /api/suppliers/management
+- GET /api/purchase-orders
+- POST /api/purchase-orders
+- POST /api/purchase-orders/:poNumber/approve
+- POST /api/purchase-orders/:poNumber/cancel
+- POST /api/purchase-orders/:poNumber/receive
+- POST /api/catalog/items
+- PUT /api/catalog/items/:sku
+- DELETE /api/catalog/items/:sku
 
-## Troubleshooting
+## Database Tables
 
-### "This site can't be reached" or ERR_CONNECTION_REFUSED
+The project includes key database entities such as:
 
-The watchdog will automatically detect and fix this:
+- products
+- inventory_status
+- warehouse_bins
+- demand_forecasts
+- purchase_orders
+- goods_receipts
 
-1. Wait 2–5 seconds. The watchdog polls every second and triggers recovery after 2 seconds of continuous failure.
-2. Services will restart automatically; the browser will reopen once they are healthy.
-3. No manual action needed — the watchdog is working.
+These tables support both analytics and live operational workflows.
 
-To manually verify watchdog status:
+## Recent Updates
 
-```powershell
-Get-Content "D:\final year1\.runtime\logs\watchdog.log" -Tail 50
-```
+This version includes:
 
-Look for lines like:
-- `Web endpoint down for Xs. Triggering restart...` (watchdog detected a failure)
-- `Stack recovered: web is up.` (recovery succeeded and browser is reopening)
+- manual purchase-order creation from UI
+- approve / cancel / receive actions
+- status normalization and database sync
+- live status refresh without static demo values
+- richer README and project documentation
 
-### Services won't start
+## GitHub Repository
 
-If `start-local.ps1` fails:
+Repository: https://github.com/amarnathad718/final-year1
 
-1. Check `.runtime/logs` for error output:
-   ```powershell
-   Get-ChildItem "D:\final year1\.runtime\logs" | ForEach-Object { Write-Host "=== $($_.Name) ===" ; Get-Content $_.FullName | Select-Object -Last 20 }
-   ```
-2. Confirm ports `5173`, `4000`, and `8000` are free:
-   ```powershell
-   Get-NetTCPConnection -LocalPort 5173,4000,8000 -State Listen -ErrorAction SilentlyContinue | Select-Object LocalPort,OwningProcess
-   ```
-3. Ensure Node.js, Python, and PostgreSQL are installed and accessible.
+## Notes
 
-### Database-related endpoint failures
-
-1. Ensure PostgreSQL is running and listening on `localhost:5432`.
-2. Ensure the database name is `supplychain` and the connection string is correct in your `.env`.
-3. Re-apply the schema:
-   ```powershell
-   psql -U postgres -d supplychain -f "D:\final year1\infra\postgres\init.sql"
-   ```
-
-## Current Behavior
-
-- Analytics and graph calculations are driven by live data.
-- Capacity prediction uses month-to-month demand and replenishment simulation.
-- Added or updated catalog data persists in PostgreSQL and is reflected in the dashboard.
+The project is intended as a functional prototype for a supply-chain intelligence system and is suitable for academic, demo, and interview presentation purposes.

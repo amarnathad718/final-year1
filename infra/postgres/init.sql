@@ -66,20 +66,38 @@ CREATE TABLE IF NOT EXISTS raw_sales_transactions (
   country VARCHAR(100)
 );
 
+CREATE TABLE IF NOT EXISTS purchase_orders (
+    id SERIAL PRIMARY KEY,
+    po_number VARCHAR(50) UNIQUE NOT NULL,
+    sku VARCHAR(50) NOT NULL,
+    supplier_name VARCHAR(150) NOT NULL,
+    ordered_quantity INTEGER NOT NULL DEFAULT 0,
+    received_quantity INTEGER NOT NULL DEFAULT 0,
+    status VARCHAR(30) NOT NULL DEFAULT 'Pending',
+    status_reason VARCHAR(255) DEFAULT '',
+    approved_at TIMESTAMP NULL,
+    sent_at TIMESTAMP NULL,
+    expected_delivery_date DATE NULL,
+    cancelled_at TIMESTAMP NULL,
+    completed_at TIMESTAMP NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS goods_receipts (
+    id SERIAL PRIMARY KEY,
+    po_number VARCHAR(50) NOT NULL,
+    sku VARCHAR(50) NOT NULL,
+    quantity_received INTEGER NOT NULL DEFAULT 0,
+    received_at TIMESTAMP NOT NULL DEFAULT NOW(),
+    notes VARCHAR(255) DEFAULT '',
+    FOREIGN KEY (po_number) REFERENCES purchase_orders(po_number) ON DELETE CASCADE
+);
+
 CREATE INDEX IF NOT EXISTS idx_raw_sales_invoice_date ON raw_sales_transactions(invoice_date);
 CREATE INDEX IF NOT EXISTS idx_raw_sales_sku ON raw_sales_transactions(sku);
-
-INSERT INTO products (sku, product_name, category, unit_volume, unit_weight)
-VALUES
-  ('SKU-1001', 'Wireless Mouse', 'Accessories', 0.0200, 0.2500),
-  ('SKU-1002', 'Mechanical Keyboard', 'Accessories', 0.0400, 0.9000),
-  ('SKU-1003', 'USB-C Hub', 'Peripherals', 0.0150, 0.3000),
-  ('SKU-1004', 'Laptop Stand', 'Office', 0.0600, 1.1000)
-ON CONFLICT (sku) DO NOTHING;
-
-INSERT INTO demand_forecasts (sku, product_name, warehouse_id, horizon_days, predicted_demand, confidence_low, confidence_high)
-VALUES
-  ('SKU-1001', 'Wireless Mouse', 1, 30, 420, 380, 470),
+CREATE INDEX IF NOT EXISTS idx_purchase_orders_status ON purchase_orders(status);
+CREATE INDEX IF NOT EXISTS idx_purchase_orders_sku ON purchase_orders(sku);
   ('SKU-1002', 'Mechanical Keyboard', 1, 30, 280, 240, 320),
   ('SKU-1003', 'USB-C Hub', 1, 30, 330, 290, 370),
   ('SKU-1004', 'Laptop Stand', 1, 30, 210, 180, 240);

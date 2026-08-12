@@ -69,10 +69,27 @@ if (-not $env:DATABASE_URL) {
 
 function Stop-ServicePorts {
   foreach ($port in 4000, 5173, 8000) {
-    $conn = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue
-    if ($conn) {
-      foreach ($row in $conn) {
-        try { Stop-Process -Id $row.OwningProcess -Force -ErrorAction SilentlyContinue } catch {}
+    # Prefer PowerShell NetTCP cmdlet when available
+    if (Get-Command -Name Get-NetTCPConnection -ErrorAction SilentlyContinue) {
+      $conn = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue
+      if ($conn) {
+        foreach ($row in $conn) {
+          try { Stop-Process -Id $row.OwningProcess -Force -ErrorAction SilentlyContinue } catch {}
+        }
+      }
+    } else {
+      # Fallback to netstat parsing
+      try {
+        $lines = & netstat -ano | Select-String ":$port " -SimpleMatch
+        foreach ($l in $lines) {
+          $parts = ($l -split '\s+') | Where-Object { $_ -ne '' }
+          $pid = $parts[-1]
+          if ($pid -and ($pid -as [int] -gt 0)) {
+            try { Stop-Process -Id $pid -Force -ErrorAction SilentlyContinue } catch {}
+          }
+        }
+      } catch {
+        # ignore failures
       }
     }
   }

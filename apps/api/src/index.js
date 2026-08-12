@@ -285,6 +285,324 @@ function buildRestockPlan(catalog, forecasts) {
     });
 }
 
+function buildSupplierManagement(catalog) {
+  const supplierTemplates = {
+    Accessories: { supplierName: 'NorthStar Supply', serviceLevel: 96, leadTimeDays: 5 },
+    Peripherals: { supplierName: 'Vector Components', serviceLevel: 92, leadTimeDays: 7 },
+    Office: { supplierName: 'Prime Workspace', serviceLevel: 94, leadTimeDays: 8 },
+    Electronics: { supplierName: 'BluePeak Trading', serviceLevel: 89, leadTimeDays: 10 },
+    'General Merchandise': { supplierName: 'Harbor Goods', serviceLevel: 90, leadTimeDays: 9 }
+  };
+
+  return catalog
+    .map((item, index) => {
+      const template = supplierTemplates[item.category] || supplierTemplates['General Merchandise'];
+      const leadTimeDays = Math.max(3, Number(item.leadTimeDays || template.leadTimeDays) + (index % 3));
+      const reliability = Math.max(0.72, Math.min(0.99, (template.serviceLevel / 100) - (index * 0.01)));
+      const onTimeRate = Math.round(reliability * 100);
+      const openPurchaseOrders = Math.max(0, Math.ceil((item.reorderPoint - item.currentStock + item.safetyStock) / 2));
+      const riskLevel = leadTimeDays >= 10 || onTimeRate < 85 ? 'high' : leadTimeDays >= 7 || onTimeRate < 90 ? 'medium' : 'low';
+      const performanceScore = Math.max(0, Math.min(100, Math.round((onTimeRate * 0.7) + ((100 - leadTimeDays * 2) * 0.3))));
+
+      return {
+        supplierName: template.supplierName,
+        sku: item.sku,
+        productName: item.productName,
+        category: item.category,
+        leadTimeDays,
+        onTimeRate,
+        reliability: Number(reliability.toFixed(2)),
+        openPurchaseOrders,
+        riskLevel,
+        performanceScore,
+        status: performanceScore >= 85 ? 'stable' : performanceScore >= 70 ? 'watch' : 'at-risk'
+      };
+    })
+    .sort((left, right) => right.performanceScore - left.performanceScore);
+}
+
+function buildPurchaseOrders(catalog) {
+  const forecasts = buildForecastsFromCatalog(catalog);
+  const forecastMap = new Map(forecasts.map((item) => [item.sku, item]));
+  const supplierData = buildSupplierManagement(catalog);
+  const supplierMap = new Map(supplierData.map((item) => [item.sku, item]));
+
+  return catalog
+    .filter((item) => item.currentStock <= item.reorderPoint || item.currentStock <= item.safetyStock)
+    .map((item, index) => {
+      const forecast = forecastMap.get(item.sku);
+      const supplier = supplierMap.get(item.sku) || {
+        supplierName: `${item.category || 'General'} Supply Co.`,
+        leadTimeDays: Number(item.leadTimeDays || 7),
+        onTimeRate: 90,
+        riskLevel: 'medium'
+      };
+      const demandCoverage = Math.max(1, Math.ceil((forecast?.predictedDemand || item.reorderPoint * 2) / 30));
+      const orderQty = Math.max(
+        0,
+        Math.ceil(demandCoverage + item.safetyStock + item.reorderPoint - item.currentStock)
+      );
+
+      return {
+        poId: `PO-${String(202400 + index + 1).padStart(6, '0')}`,
+        supplier: supplier.supplierName,
+        sku: item.sku,
+        productName: item.productName,
+        quantity: orderQty,
+        unitCost: Math.max(8, Math.round((item.unitWeight || 1) * 24 + (item.currentStock || 10) * 0.14)),
+        leadTimeDays: supplier.leadTimeDays,
+        onTimeRate: supplier.onTimeRate,
+        riskLevel: supplier.riskLevel,
+        status: orderQty > 0 ? 'pending' : 'not-required',
+        requiredBy: new Date(Date.now() + supplier.leadTimeDays * 86400000).toISOString().slice(0, 10)
+      };
+    })
+    .filter((item) => item.quantity > 0);
+}
+
+function normalizePurchaseOrderStatus(order) {
+  if (!order) return 'Pending';
+  const orderedQuantity = Number(order.ordered_quantity ?? order.quantity ?? 0);
+  const receivedQuantity = Number(order.received_quantity ?? 0);
+  const isCancelled = Boolean(order.cancelled_at || order.cancelledAt || order.status === 'Cancelled');
+  if (isCancelled) return 'Cancelled';
+  if (receivedQuantity >= orderedQuantity && orderedQuantity > 0) return 'Completed';
+  if (receivedQuantity > 0 && receivedQuantity < orderedQuantity) return 'Partially Received';
+
+  const sentAt = order.sent_at || order.sentAt;
+  const approvedAt = order.approved_at || order.approvedAt;
+  const expectedDeliveryDate = order.expected_delivery_date || order.expectedDeliveryDate;
+  const hasPassedDueDate = expectedDeliveryDate && new Date(expectedDeliveryDate) < new Date() && receivedQuantity < orderedQuantity;
+
+  if (hasPassedDueDate) return 'Delayed';
+  if (sentAt) return 'In Progress';
+  if (approvedAt) return 'Approved';
+  return 'Pending';
+}
+
+async function syncPurchaseOrderStatuses() {
+  if (!pool) return [];
+
+  const result = await query(`
+    SELECT po.*, i.current_stock
+    FROM purchase_orders po
+    LEFT JOIN inventory_status i ON i.sku = po.sku
+    ORDER BY po.created_at DESC
+  `);
+
+  const updates = [];
+  for (const order of result.rows) {
+    const status = normalizePurchaseOrderStatus(order);
+    if (status !== order.status) {
+      updates.push(
+        query(
+          `
+            UPDATE purchase_orders
+            SET status = $1,
+                updated_at = NOW(),
+                completed_at = CASE WHEN $1 = 'Completed' THEN NOW() ELSE completed_at END,
+                cancelled_at = CASE WHEN $1 = 'Cancelled' THEN COALESCE(cancelled_at, NOW()) ELSE cancelled_at END,
+                status_reason = $2
+            WHERE po_number = $3
+          `,
+          [status, `Auto-updated based on current inventory and delivery state for ${order.sku}.`, order.po_number]
+        )
+      );
+    }
+  }
+
+  if (updates.length) {
+    await Promise.all(updates);
+  }
+
+  return result.rows;
+}
+
+async function getPurchaseOrdersFromDb() {
+  if (!pool) {
+    return [];
+  }
+
+  await syncPurchaseOrderStatuses();
+
+  const result = await query(`
+    SELECT
+      po.po_number as "poNumber",
+      po.sku,
+      po.supplier_name as "supplierName",
+      po.ordered_quantity as "orderedQuantity",
+      po.received_quantity as "receivedQuantity",
+      po.status,
+      po.status_reason as "statusReason",
+      po.approved_at as "approvedAt",
+      po.sent_at as "sentAt",
+      po.expected_delivery_date as "expectedDeliveryDate",
+      po.cancelled_at as "cancelledAt",
+      po.completed_at as "completedAt",
+      po.created_at as "createdAt",
+      po.updated_at as "updatedAt",
+      p.product_name as "productName",
+      i.current_stock as "currentStock"
+    FROM purchase_orders po
+    LEFT JOIN products p ON p.sku = po.sku
+    LEFT JOIN inventory_status i ON i.sku = po.sku
+    ORDER BY po.created_at DESC
+  `);
+
+  return result.rows.map((row) => ({
+    ...row,
+    status: normalizePurchaseOrderStatus(row),
+    quantity: Number(row.orderedQuantity || 0),
+    requiredBy: row.expectedDeliveryDate ? new Date(row.expectedDeliveryDate).toISOString().slice(0, 10) : null,
+    supplier: row.supplierName,
+    productName: row.productName || row.sku,
+    poId: row.poNumber
+  }));
+}
+
+async function createPurchaseOrder(payload = {}) {
+  const poNumber = String(payload.poNumber || `PO-${new Date().getFullYear()}${String(Date.now()).slice(-5)}`).trim().toUpperCase();
+  const sku = String(payload.sku || '').trim().toUpperCase();
+  const supplierName = String(payload.supplierName || 'Unknown Supplier').trim();
+  const productName = String(payload.productName || sku || 'Unnamed Product').trim();
+  const orderedQuantity = Math.max(1, Number(payload.orderedQuantity || 0));
+  const receivedQuantity = Math.max(0, Number(payload.receivedQuantity || 0));
+  const status = String(payload.status || 'Pending').trim();
+  const expectedDeliveryDate = String(payload.expectedDeliveryDate || new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10)).trim();
+
+  if (!sku) {
+    throw new Error('SKU is required to create a purchase order');
+  }
+
+  if (!pool) {
+    return {
+      poNumber,
+      poId: poNumber,
+      sku,
+      supplierName,
+      productName,
+      orderedQuantity,
+      receivedQuantity,
+      status,
+      expectedDeliveryDate,
+      quantity: orderedQuantity,
+      supplier: supplierName,
+      requiredBy: expectedDeliveryDate
+    };
+  }
+
+  const result = await query(
+    `
+      INSERT INTO purchase_orders (
+        po_number,
+        sku,
+        supplier_name,
+        ordered_quantity,
+        received_quantity,
+        status,
+        expected_delivery_date,
+        approved_at,
+        sent_at,
+        created_at,
+        updated_at
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7,
+        CASE WHEN $6 IN ('Approved', 'In Progress', 'Completed') THEN NOW() ELSE NULL END,
+        CASE WHEN $6 IN ('In Progress', 'Completed') THEN NOW() ELSE NULL END,
+        NOW(),
+        NOW())
+      RETURNING *
+    `,
+    [poNumber, sku, supplierName, orderedQuantity, receivedQuantity, status, expectedDeliveryDate]
+  );
+
+  await syncPurchaseOrderStatuses();
+  return result.rows[0];
+}
+
+async function upsertPurchaseOrderFromStock(item, supplierName) {
+  if (!pool) return null;
+
+  const poNumber = `PO-${new Date().getFullYear()}${String(Date.now()).slice(-5)}`;
+  const orderedQuantity = Math.max(
+    1,
+    Math.ceil((((item.reorderPoint || 0) + (item.safetyStock || 0)) - (item.currentStock || 0)) + ((item.reorderPoint || 0) * 0.3))
+  );
+
+  await query(
+    `
+      INSERT INTO purchase_orders (
+        po_number,
+        sku,
+        supplier_name,
+        ordered_quantity,
+        received_quantity,
+        status,
+        expected_delivery_date,
+        approved_at,
+        sent_at,
+        created_at,
+        updated_at
+      ) VALUES ($1, $2, $3, $4, 0, 'Pending', $5, NULL, NULL, NOW(), NOW())
+      ON CONFLICT (po_number) DO NOTHING
+    `,
+    [poNumber, item.sku, supplierName, orderedQuantity, new Date(Date.now() + (item.leadTimeDays || 7) * 86400000).toISOString().slice(0, 10)]
+  );
+
+  await syncPurchaseOrderStatuses();
+  return { poNumber, orderedQuantity };
+}
+
+async function receiveGoodsAgainstPo(poNumber, receivedQty) {
+  if (!pool) return null;
+
+  const poResult = await query(
+    `SELECT po_number, sku, ordered_quantity, received_quantity, status FROM purchase_orders WHERE po_number = $1`,
+    [poNumber]
+  );
+
+  if (!poResult.rows.length) {
+    return null;
+  }
+
+  const order = poResult.rows[0];
+  const nextReceived = Math.min(Number(order.ordered_quantity || 0), Number(order.received_quantity || 0) + Number(receivedQty || 0));
+
+  await query(
+    `
+      UPDATE purchase_orders
+      SET received_quantity = $1,
+          status = CASE WHEN $1 >= ordered_quantity THEN 'Completed' WHEN $1 > 0 THEN 'Partially Received' ELSE status END,
+          completed_at = CASE WHEN $1 >= ordered_quantity THEN NOW() ELSE completed_at END,
+          updated_at = NOW()
+      WHERE po_number = $2
+    `,
+    [nextReceived, poNumber]
+  );
+
+  await query(
+    `
+      INSERT INTO goods_receipts (po_number, sku, quantity_received, notes)
+      VALUES ($1, $2, $3, 'Goods received via API')
+    `,
+    [poNumber, order.sku, Number(receivedQty || 0)]
+  );
+
+  if (nextReceived > 0) {
+    await query(
+      `
+        UPDATE inventory_status
+        SET current_stock = current_stock + $1,
+            updated_at = NOW()
+        WHERE sku = $2
+      `,
+      [Number(receivedQty || 0), order.sku]
+    );
+  }
+
+  await syncPurchaseOrderStatuses();
+  return { poNumber, receivedQuantity: nextReceived };
+}
+
 function buildSalesTrendsFromCatalog(catalog) {
   const months = ['2025-10', '2025-11', '2025-12', '2026-01', '2026-02', '2026-03'];
   const focusCatalog = catalog.slice(0, 12);
@@ -1113,6 +1431,124 @@ app.get('/api/suppliers/restock-plan', async (_req, res) => {
     res.json({ data });
   } catch (error) {
     res.status(500).json({ error: 'Failed to fetch restock plan', details: String(error.message || error) });
+  }
+});
+
+app.get('/api/suppliers/management', async (_req, res) => {
+  try {
+    const catalog = await getCatalogItems();
+    const data = buildSupplierManagement(catalog);
+    res.json({ data });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to fetch supplier management data', details: String(error.message || error) });
+  }
+});
+
+app.get('/api/purchase-orders', async (_req, res) => {
+  try {
+    const data = await getPurchaseOrdersFromDb();
+    res.json({ data });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to fetch purchase orders', details: String(error.message || error) });
+  }
+});
+
+app.post('/api/purchase-orders', async (req, res) => {
+  try {
+    const payload = req.body || {};
+    const created = await createPurchaseOrder(payload);
+    res.status(201).json({ data: created });
+  } catch (error) {
+    res.status(400).json({ error: 'Failed to create purchase order', details: String(error.message || error) });
+  }
+});
+
+app.post('/api/purchase-orders/generate', async (_req, res) => {
+  try {
+    const catalog = await getCatalogItems();
+    const lowStockItems = catalog.filter((item) => item.currentStock <= (item.reorderPoint || 0));
+
+    if (!lowStockItems.length) {
+      return res.status(200).json({ data: [], summary: { totalQty: 0, totalValue: 0, count: 0 } });
+    }
+
+    const generated = [];
+    for (const item of lowStockItems) {
+      const supplierName = item.category ? `${item.category} Supply Co.` : 'General Supply Co.';
+      const created = await upsertPurchaseOrderFromStock(item, supplierName);
+      if (created) {
+        generated.push({ ...created, sku: item.sku, supplierName, productName: item.productName });
+      }
+    }
+
+    const data = await getPurchaseOrdersFromDb();
+    const summary = data.reduce((acc, item) => {
+      acc.totalQty += Number(item.orderedQuantity || 0);
+      acc.totalValue += Number(item.orderedQuantity || 0) * (Number(item.currentStock || 0) || 1);
+      acc.count += 1;
+      return acc;
+    }, { totalQty: 0, totalValue: 0, count: 0 });
+
+    res.status(201).json({ data, summary, generated });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to generate purchase orders', details: String(error.message || error) });
+  }
+});
+
+app.post('/api/purchase-orders/:poNumber/approve', async (req, res) => {
+  try {
+    const { poNumber } = req.params;
+    const result = await query(
+      `UPDATE purchase_orders SET status = 'Approved', approved_at = COALESCE(approved_at, NOW()), sent_at = COALESCE(sent_at, NOW()), updated_at = NOW() WHERE po_number = $1 RETURNING *`,
+      [poNumber]
+    );
+
+    if (!result.rows.length) {
+      return res.status(404).json({ error: 'Purchase order not found' });
+    }
+
+    await syncPurchaseOrderStatuses();
+    res.json({ data: result.rows[0] });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to approve purchase order', details: String(error.message || error) });
+  }
+});
+
+app.post('/api/purchase-orders/:poNumber/cancel', async (req, res) => {
+  try {
+    const { poNumber } = req.params;
+    const result = await query(
+      `UPDATE purchase_orders SET status = 'Cancelled', cancelled_at = COALESCE(cancelled_at, NOW()), updated_at = NOW() WHERE po_number = $1 RETURNING *`,
+      [poNumber]
+    );
+
+    if (!result.rows.length) {
+      return res.status(404).json({ error: 'Purchase order not found' });
+    }
+
+    await syncPurchaseOrderStatuses();
+    res.json({ data: result.rows[0] });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to cancel purchase order', details: String(error.message || error) });
+  }
+});
+
+app.post('/api/purchase-orders/:poNumber/receive', async (req, res) => {
+  try {
+    const { poNumber } = req.params;
+    const quantity = Number(req.body?.quantity || 0);
+    if (!quantity || quantity <= 0) {
+      return res.status(400).json({ error: 'A positive quantity is required' });
+    }
+
+    const result = await receiveGoodsAgainstPo(poNumber, quantity);
+    if (!result) {
+      return res.status(404).json({ error: 'Purchase order not found' });
+    }
+
+    res.json({ data: result });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to receive goods', details: String(error.message || error) });
   }
 });
 

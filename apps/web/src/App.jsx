@@ -137,6 +137,21 @@ export default function App() {
   const [multiWarehouseForecast, setMultiWarehouseForecast] = useState([]);
   const [notificationAlerts, setNotificationAlerts] = useState([]);
   const [notificationSummary, setNotificationSummary] = useState({ total: 0, critical: 0, high: 0, medium: 0 });
+  const [supplierManagement, setSupplierManagement] = useState([]);
+  const [purchaseOrders, setPurchaseOrders] = useState([]);
+  const [purchaseOrderForm, setPurchaseOrderForm] = useState({
+    poNumber: '',
+    sku: '',
+    productName: '',
+    supplierName: '',
+    orderedQuantity: 50,
+    receivedQuantity: 0,
+    status: 'Pending',
+    expectedDeliveryDate: new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10)
+  });
+  const [receiveQuantities, setReceiveQuantities] = useState({});
+  const [purchaseOrderError, setPurchaseOrderError] = useState('');
+  const [purchaseOrderLoading, setPurchaseOrderLoading] = useState(false);
   const [forecastConfidence, setForecastConfidence] = useState([]);
   const [kpiScorecards, setKpiScorecards] = useState([]);
   const [catalogForm, setCatalogForm] = useState(emptyForm);
@@ -161,6 +176,8 @@ export default function App() {
       returnRes,
       multiWhRes,
       notificationsRes,
+      supplierRes,
+      purchaseOrdersRes,
       forecastConfidenceRes,
       kpiRes
     ] = await Promise.all([
@@ -178,6 +195,8 @@ export default function App() {
       apiGet('/api/analytics/return-analytics'),
       apiGet('/api/forecast/multi-warehouse'),
       apiGet('/api/alerts/notifications'),
+      apiGet('/api/suppliers/management'),
+      apiGet('/api/purchase-orders'),
       apiGet('/api/forecast/confidence'),
       apiGet('/api/kpi/scorecards')
     ]);
@@ -198,6 +217,8 @@ export default function App() {
     setMultiWarehouseForecast(multiWhRes.data || []);
     setNotificationAlerts(notificationsRes.data || []);
     setNotificationSummary(notificationsRes.summary || { total: 0, critical: 0, high: 0, medium: 0 });
+    setSupplierManagement(supplierRes.data || []);
+    setPurchaseOrders(purchaseOrdersRes.data || []);
     setForecastConfidence(forecastConfidenceRes.data || []);
     setKpiScorecards(kpiRes.data || []);
   }
@@ -222,6 +243,8 @@ export default function App() {
           returnRes,
           multiWhRes,
           notificationsRes,
+          supplierRes,
+          purchaseOrdersRes,
           forecastConfidenceRes,
           kpiRes
         ] = await Promise.all([
@@ -239,6 +262,8 @@ export default function App() {
           apiGet('/api/analytics/return-analytics'),
           apiGet('/api/forecast/multi-warehouse'),
           apiGet('/api/alerts/notifications'),
+          apiGet('/api/suppliers/management'),
+          apiGet('/api/purchase-orders'),
           apiGet('/api/forecast/confidence'),
           apiGet('/api/kpi/scorecards')
         ]);
@@ -261,6 +286,8 @@ export default function App() {
         setMultiWarehouseForecast(multiWhRes.data || []);
         setNotificationAlerts(notificationsRes.data || []);
         setNotificationSummary(notificationsRes.summary || { total: 0, critical: 0, high: 0, medium: 0 });
+        setSupplierManagement(supplierRes.data || []);
+        setPurchaseOrders(purchaseOrdersRes.data || []);
         setForecastConfidence(forecastConfidenceRes.data || []);
         setKpiScorecards(kpiRes.data || []);
       } catch (err) {
@@ -495,6 +522,97 @@ export default function App() {
       ...current,
       [name]: value
     }));
+  }
+
+  function handlePurchaseOrderFormChange(event) {
+    const { name, value } = event.target;
+    setPurchaseOrderForm((current) => ({
+      ...current,
+      [name]: value
+    }));
+  }
+
+  async function handleCreatePurchaseOrder(event) {
+    event.preventDefault();
+    setPurchaseOrderLoading(true);
+    setPurchaseOrderError('');
+
+    try {
+      const payload = {
+        ...purchaseOrderForm,
+        sku: String(purchaseOrderForm.sku || '').trim().toUpperCase(),
+        productName: String(purchaseOrderForm.productName || '').trim(),
+        supplierName: String(purchaseOrderForm.supplierName || '').trim(),
+        orderedQuantity: Number(purchaseOrderForm.orderedQuantity || 0),
+        receivedQuantity: Number(purchaseOrderForm.receivedQuantity || 0),
+        status: String(purchaseOrderForm.status || 'Pending').trim()
+      };
+
+      if (!payload.sku || !payload.supplierName) {
+        throw new Error('SKU and supplier name are required');
+      }
+
+      await apiRequest('/api/purchase-orders', {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      });
+
+      setPurchaseOrderForm({
+        poNumber: '',
+        sku: '',
+        productName: '',
+        supplierName: '',
+        orderedQuantity: 50,
+        receivedQuantity: 0,
+        status: 'Pending',
+        expectedDeliveryDate: new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10)
+      });
+      await refreshDashboardData();
+    } catch (err) {
+      setPurchaseOrderError(err.message || 'Failed to add purchase order');
+    } finally {
+      setPurchaseOrderLoading(false);
+    }
+  }
+
+  async function handleApprovePurchaseOrder(poNumber) {
+    try {
+      setPurchaseOrderError('');
+      await apiRequest(`/api/purchase-orders/${poNumber}/approve`, { method: 'POST' });
+      await refreshDashboardData();
+    } catch (err) {
+      setPurchaseOrderError(err.message || 'Failed to approve purchase order');
+    }
+  }
+
+  async function handleCancelPurchaseOrder(poNumber) {
+    try {
+      setPurchaseOrderError('');
+      await apiRequest(`/api/purchase-orders/${poNumber}/cancel`, { method: 'POST' });
+      await refreshDashboardData();
+    } catch (err) {
+      setPurchaseOrderError(err.message || 'Failed to cancel purchase order');
+    }
+  }
+
+  async function handleReceivePurchaseOrder(poNumber) {
+    try {
+      setPurchaseOrderError('');
+      const quantity = Number(receiveQuantities[poNumber] || 0);
+      if (!quantity || quantity <= 0) {
+        throw new Error('Enter a positive quantity before receiving goods');
+      }
+
+      await apiRequest(`/api/purchase-orders/${poNumber}/receive`, {
+        method: 'POST',
+        body: JSON.stringify({ quantity })
+      });
+
+      setReceiveQuantities((current) => ({ ...current, [poNumber]: 0 }));
+      await refreshDashboardData();
+    } catch (err) {
+      setPurchaseOrderError(err.message || 'Failed to receive goods');
+    }
   }
 
   if (loading) {
@@ -1029,6 +1147,206 @@ export default function App() {
                 <Bar dataKey="Warehouse Capacity" fill="#c7d2fe" />
               </BarChart>
             </ResponsiveContainer>
+          </div>
+        </div>
+      </section>
+
+      <section className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-2">
+        <div className="card">
+          <h2 className="text-lg font-semibold text-slate-900">Supplier Management</h2>
+          <p className="mb-3 text-xs text-slate-500">Supplier lead time, reliability, risk, and purchase order health.</p>
+          <div className="space-y-2 text-sm">
+            {(supplierManagement || []).slice(0, 8).map((supplier) => (
+              <div key={`${supplier.supplierName}-${supplier.sku}`} className="rounded-lg border border-slate-200 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="font-medium text-slate-900">{supplier.supplierName}</p>
+                  <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${
+                    supplier.riskLevel === 'high' ? 'bg-red-100 text-red-700' :
+                    supplier.riskLevel === 'medium' ? 'bg-orange-100 text-orange-700' :
+                    'bg-emerald-100 text-emerald-700'
+                  }`}>{supplier.riskLevel}</span>
+                </div>
+                <p className="text-slate-600">{supplier.productName} ({supplier.sku})</p>
+                <p className="text-slate-600">Lead time: {supplier.leadTimeDays}d • On-time: {supplier.onTimeRate}% • Reliability: {supplier.reliability}</p>
+                <p className="text-xs text-slate-500">Open POs: {supplier.openPurchaseOrders} • Performance score: {supplier.performanceScore}/100</p>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="card">
+          <h2 className="text-lg font-semibold text-slate-900">Purchase Orders</h2>
+          <p className="mb-3 text-xs text-slate-500">Create a purchase order manually and see the latest status update in real time.</p>
+
+          <form onSubmit={handleCreatePurchaseOrder} className="mb-4 space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              <label className="text-xs font-medium text-slate-600">
+                SKU
+                <input
+                  type="text"
+                  name="sku"
+                  value={purchaseOrderForm.sku}
+                  onChange={handlePurchaseOrderFormChange}
+                  className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800"
+                  placeholder="SKU-1001"
+                />
+              </label>
+
+              <label className="text-xs font-medium text-slate-600">
+                Product Name
+                <input
+                  type="text"
+                  name="productName"
+                  value={purchaseOrderForm.productName}
+                  onChange={handlePurchaseOrderFormChange}
+                  className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800"
+                  placeholder="Wireless Mouse"
+                />
+              </label>
+
+              <label className="text-xs font-medium text-slate-600">
+                Supplier
+                <input
+                  type="text"
+                  name="supplierName"
+                  value={purchaseOrderForm.supplierName}
+                  onChange={handlePurchaseOrderFormChange}
+                  className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800"
+                  placeholder="Alpha Supply"
+                />
+              </label>
+
+              <label className="text-xs font-medium text-slate-600">
+                Status
+                <select
+                  name="status"
+                  value={purchaseOrderForm.status}
+                  onChange={handlePurchaseOrderFormChange}
+                  className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800"
+                >
+                  <option value="Pending">Pending</option>
+                  <option value="Approved">Approved</option>
+                  <option value="In Progress">In Progress</option>
+                  <option value="Partially Received">Partially Received</option>
+                  <option value="Completed">Completed</option>
+                  <option value="Cancelled">Cancelled</option>
+                  <option value="Delayed">Delayed</option>
+                </select>
+              </label>
+
+              <label className="text-xs font-medium text-slate-600">
+                Ordered Qty
+                <input
+                  type="number"
+                  min="1"
+                  name="orderedQuantity"
+                  value={purchaseOrderForm.orderedQuantity}
+                  onChange={handlePurchaseOrderFormChange}
+                  className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800"
+                />
+              </label>
+
+              <label className="text-xs font-medium text-slate-600">
+                Received Qty
+                <input
+                  type="number"
+                  min="0"
+                  name="receivedQuantity"
+                  value={purchaseOrderForm.receivedQuantity}
+                  onChange={handlePurchaseOrderFormChange}
+                  className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800"
+                />
+              </label>
+            </div>
+
+            <label className="block text-xs font-medium text-slate-600">
+              Expected Delivery Date
+              <input
+                type="date"
+                name="expectedDeliveryDate"
+                value={purchaseOrderForm.expectedDeliveryDate}
+                onChange={handlePurchaseOrderFormChange}
+                className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800"
+              />
+            </label>
+
+            {purchaseOrderError ? (
+              <p className="text-xs text-red-600">{purchaseOrderError}</p>
+            ) : null}
+
+            <button
+              type="submit"
+              disabled={purchaseOrderLoading}
+              className="rounded-md bg-sky-600 px-3 py-2 text-sm font-medium text-white hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {purchaseOrderLoading ? 'Saving...' : 'Add Purchase Order'}
+            </button>
+          </form>
+
+          <div className="space-y-2 text-sm">
+            {(purchaseOrders || []).slice(0, 8).map((order) => {
+              const poNumber = order.poId || order.poNumber;
+              const statusClass = order.status === 'Cancelled'
+                ? 'bg-red-100 text-red-700'
+                : order.status === 'Completed'
+                  ? 'bg-emerald-100 text-emerald-700'
+                  : order.status === 'Delayed'
+                    ? 'bg-amber-100 text-amber-700'
+                    : order.status === 'Partially Received'
+                      ? 'bg-orange-100 text-orange-700'
+                      : order.status === 'Approved' || order.status === 'In Progress'
+                        ? 'bg-blue-100 text-blue-700'
+                        : 'bg-slate-200 text-slate-700';
+
+              return (
+                <div key={poNumber} className="rounded-lg border border-slate-200 p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="font-medium text-slate-900">{poNumber}</p>
+                    <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${statusClass}`}>{order.status}</span>
+                  </div>
+                  <p className="text-slate-600">{order.supplier || order.supplierName} • {order.sku}</p>
+                  <p className="text-slate-600">Qty: {order.quantity || order.orderedQuantity} • Required by: {order.requiredBy || order.expectedDeliveryDate || 'N/A'}</p>
+
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleApprovePurchaseOrder(poNumber)}
+                      className="rounded-md bg-blue-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-blue-700"
+                    >
+                      Approve
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleCancelPurchaseOrder(poNumber)}
+                      className="rounded-md bg-red-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-red-700"
+                    >
+                      Cancel
+                    </button>
+
+                    <div className="ml-auto flex items-center gap-2">
+                      <input
+                        type="number"
+                        min="1"
+                        value={receiveQuantities[poNumber] ?? 0}
+                        onChange={(event) => setReceiveQuantities((current) => ({
+                          ...current,
+                          [poNumber]: Number(event.target.value || 0)
+                        }))}
+                        className="w-20 rounded-md border border-slate-300 px-2 py-1.5 text-xs text-slate-800"
+                        placeholder="Qty"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleReceivePurchaseOrder(poNumber)}
+                        className="rounded-md bg-emerald-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-emerald-700"
+                      >
+                        Receive
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
       </section>
